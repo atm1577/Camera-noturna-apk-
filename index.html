@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🌙 Câmera Noturna Plus</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: sans-serif; }
+        body { background: #000; color: #fff; min-height: 100vh; }
+        header { text-align: center; padding: 12px; background: linear-gradient(180deg, #1a1a2e, #000); }
+        h1 { font-size: 20px; color: #ffcc00; }
+        .status { font-size: 13px; color: #888; margin-top: 4px; }
+        
+        .video-container { position: relative; width: 100%; max-width: 800px; margin: 0 auto; }
+        video, canvas { width: 100%; height: auto; transform: scaleX(-1); /* espelhar */ }
+        canvas { position: absolute; top: 0; left: 0; }
+        
+        .controls { padding: 15px; max-width: 500px; margin: 0 auto; }
+        .control-group { margin-bottom: 18px; }
+        label { display: block; margin-bottom: 6px; font-size: 14px; color: #ffcc00; }
+        input[type="range"] { width: 100%; }
+        .value { display: inline-block; float: right; font-size: 13px; color: #aaa; }
+        
+        .buttons { display: flex; gap: 10px; margin-top: 20px; }
+        button { flex: 1; padding: 14px; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; }
+        .btn-on { background: #ff9800; color: #000; }
+        .btn-off { background: #333; color: #fff; }
+        .btn-capture { background: #2ecc71; color: #fff; flex: 0.4; }
+        
+        .info { text-align: center; padding: 15px; font-size: 13px; color: #666; }
+        .overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; padding: 20px; }
+        .overlay h2 { color: #ffcc00; margin-bottom: 15px; }
+        .overlay p { text-align: center; margin-bottom: 25px; line-height: 1.6; }
+        .overlay button { max-width: 250px; }
+    </style>
+</head>
+<body>
+
+<!-- Tela de permissão inicial -->
+<div id="startOverlay" class="overlay">
+    <h2>🌙 Câmera Noturna Plus</h2>
+    <p>Este aplicativo usa a câmera do seu celular e melhora a imagem em até <strong>50%</strong> mais visibilidade à noite.<br><br>📷 Acesso à câmera é necessário<br>💡 Ajuste os controles conforme a escuridão</p>
+    <button class="btn-on" onclick="iniciar()">📷 Abrir Câmera</button>
+</div>
+
+<header id="header" style="display:none;">
+    <h1>🌙 Câmera Noturna Plus — 50% Mais Visão</h1>
+    <div class="status" id="status">Aguardando câmera...</div>
+</header>
+
+<div class="video-container" id="videoContainer" style="display:none;">
+    <video id="camera" autoplay playsinline></video>
+    <canvas id="tela"></canvas>
+</div>
+
+<div class="controls" id="controls" style="display:none;">
+    <div class="control-group">
+        <label>💡 Claridade <span class="value" id="valBrilho">50</span></label>
+        <input type="range" id="brilho" min="0" max="100" value="50">
+    </div>
+    <div class="control-group">
+        <label>🔆 Contraste <span class="value" id="valContraste">60</span></label>
+        <input type="range" id="contraste" min="0" max="100" value="60">
+    </div>
+    <div class="control-group">
+        <label>👁️ Visão Noturna <span class="value" id="valVisao">70</span></label>
+        <input type="range" id="visao" min="0" max="100" value="70">
+    </div>
+    <div class="control-group">
+        <label>📏 Ampliação <span class="value" id="valZoom">1.0x</span></label>
+        <input type="range" id="zoom" min="10" max="30" value="10">
+    </div>
+
+    <div class="buttons">
+        <button class="btn-off" onclick="resetar()">🔄 Reset</button>
+        <button class="btn-capture" onclick="salvar()">💾 Salvar</button>
+        <button class="btn-on" id="btnToggle" onclick="alternarFiltro()">✨ Ligado</button>
+    </div>
+</div>
+
+<div class="info" id="info" style="display:none;">
+    💡 Dica: Em locais muito escuros, aumente Visão Noturna e Claridade. Use com flash desligado.
+</div>
+
+<script>
+// Elementos
+const video = document.getElementById('camera');
+const canvas = document.getElementById('tela');
+const ctx = canvas.getContext('2d');
+let stream = null;
+let filtroAtivo = true;
+
+// Controles
+const brilhoEl = document.getElementById('brilho');
+const contrasteEl = document.getElementById('contraste');
+const visaoEl = document.getElementById('visao');
+const zoomEl = document.getElementById('zoom');
+
+// Valores
+let brilho = 50, contraste = 60, visao = 70, zoom = 1;
+
+// Atualizar mostradores
+function atualizarValores() {
+    document.getElementById('valBrilho').textContent = brilhoEl.value;
+    document.getElementById('valContraste').textContent = contrasteEl.value;
+    document.getElementById('valVisao').textContent = visaoEl.value;
+    document.getElementById('valZoom').textContent = (zoomEl.value / 10).toFixed(1) + 'x';
+    brilho = parseInt(brilhoEl.value);
+    contraste = parseInt(contrasteEl.value);
+    visao = parseInt(visaoEl.value);
+    zoom = parseInt(zoomEl.value) / 10;
+}
+
+brilhoEl.addEventListener('input', atualizarValores);
+contrasteEl.addEventListener('input', atualizarValores);
+visaoEl.addEventListener('input', atualizarValores);
+zoomEl.addEventListener('input', atualizarValores);
+
+// Iniciar câmera
+async function iniciar() {
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ 
+            video: { 
+                facingMode: 'environment',
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
+            }
+        });
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            document.getElementById('startOverlay').style.display = 'none';
+            document.getElementById('header').style.display = 'block';
+            document.getElementById('videoContainer').style.display = 'block';
+            document.getElementById('controls').style.display = 'block';
+            document.getElementById('info').style.display = 'block';
+            document.getElementById('status').textContent = '✅ Câmera ativa — processando imagem...';
+            processar();
+        };
+    } catch (erro) {
+        alert('❌ Não foi possível acessar a câmera. Verifique as permissões do navegador.');
+        console.error(erro);
+    }
+}
+
+// Alternar filtro
+function alternarFiltro() {
+    filtroAtivo = !filtroAtivo;
+    const btn = document.getElementById('btnToggle');
+    btn.textContent = filtroAtivo ? '✨ Ligado' : '⭕ Desligado';
+    btn.style.background = filtroAtivo ? '#ff9800' : '#555';
+}
+
+// Resetar
+function resetar() {
+    brilhoEl.value = 50;
+    contrasteEl.value = 60;
+    visaoEl.value = 70;
+    zoomEl.value = 10;
+    atualizarValores();
+}
+
+// Salvar foto
+function salvar() {
+    const link = document.createElement('a');
+    link.download = 'camera-noturna-' + new Date().toISOString().slice(0,10) + '.png';
+    link.href = canvas.toDataURL();
+    link.click();
+}
+
+// Processar imagem — o "cérebro" da câmera noturna
+function processar() {
+    if (!filtroAtivo) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        requestAnimationFrame(processar);
+        return;
+    }
+
+    // Desenhar imagem da câmera
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    let imagem = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let dados = imagem.data;
+
+    // Fatores de melhoria — até 50% mais visibilidade
+    let fatorBrilho = 1 + (brilho / 100) * 0.6;      // + até 60% de brilho
+    let fatorContraste = 0.6 + (contraste / 100) * 0.8; // Melhorar contraste
+    let fatorVisao = visao / 100;                    // Realce de sombras
+
+    // Percorrer cada pixel
+    for (let i = 0; i < dados.length; i += 4) {
+        let r = dados[i];     // Vermelho
+        let g = dados[i + 1]; // Verde
+        let b = dados[i + 2]; // Azul
+
+        // Passo 1 — Aumentar claridade
+        r = Math.min(255, r * fatorBrilho);
+        g = Math.min(255, g * fatorBrilho);
+        b = Math.min(255, b * fatorBrilho);
+
+        // Passo 2 — Melhorar contraste
+        let media = (r + g + b) / 3;
+        r = media + (r - media) * fatorContraste;
+        g = media + (g - media) * fatorContraste;
+        b = media + (b - media) * fatorContraste;
+
+        // Passo 3 — Visão noturna: clarear escuros sem queimar claros
+        let clarear = Math.pow(media / 255, 0.7) * fatorVisao * 80;
+        r = Math.min(255, r + clarear);
+        g = Math.min(255, g + clarear + 8);  // + tom esverdeado suave (visão noturna)
+        b = Math.min(255, b + clarear + 15); // + azul suave
+
+        // Garantir dentro dos limites
+        dados[i] = Math.max(0, Math.min(255, r));
+        dados[i + 1] = Math.max(0, Math.min(255, g));
+        dados[i + 2] = Math.max(0, Math.min(255, b));
+    }
+
+    // Aplicar zoom
+    ctx.save();
+    ctx.translate(canvas.width/2, canvas.height/2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-canvas.width/2, -canvas.height/2);
+    ctx.putImageData(imagem, 0, 0);
+    ctx.restore();
+
+    requestAnimationFrame(processar);
+}
+</script>
+</body>
+</html>
